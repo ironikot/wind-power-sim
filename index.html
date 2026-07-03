@@ -31,6 +31,7 @@
       </select>
       <label class="chk small"><input type="checkbox" id="showWakeChk" checked> ウェイク</label>
       <label class="chk small"><input type="checkbox" id="showParticlesChk" checked> 風の粒子</label>
+      <label class="chk small"><input type="checkbox" id="showContoursChk" checked> 等高線</label>
     </div>
 
     <!-- 選択オブジェクトパネル -->
@@ -40,9 +41,17 @@
         <label>X (東+) <input type="number" id="objX" step="10"> m</label>
         <label>Z (南+) <input type="number" id="objZ" step="10"> m</label>
       </div>
+      <div id="turbineParams">
+        <label>機種
+          <select id="objModelSel">
+            <option value="iea34">IEA 3.4MW 陸上参照風車</option>
+            <option value="iea15">IEA 15MW 洋上参照風車</option>
+          </select>
+        </label>
+      </div>
       <div id="hillParams">
-        <label>高さ <input type="range" id="hillHeightRange" min="50" max="800" step="10" value="250"><span id="hillHeightVal">250 m</span></label>
-        <label>広がりσ <input type="range" id="hillSigmaRange" min="150" max="1500" step="25" value="450"><span id="hillSigmaVal">450 m</span></label>
+        <label>高さ <input type="range" id="hillHeightRange" min="50" max="2000" step="25" value="250"><span id="hillHeightVal">250 m</span></label>
+        <label>広がりσ <input type="range" id="hillSigmaRange" min="150" max="2500" step="25" value="450"><span id="hillSigmaVal">450 m</span></label>
       </div>
       <div class="tp-btns">
         <button id="objDeleteBtn">🗑 削除</button>
@@ -120,6 +129,21 @@
       <fieldset>
         <legend>風車機種</legend>
         <pre id="modelInfo" class="pick-info"></pre>
+      </fieldset>
+
+      <fieldset>
+        <legend>風車リスト (選択・機種変更・削除)</legend>
+        <label class="lr">風車 <select id="turbineListSel"></select></label>
+        <label class="lr">機種
+          <select id="turbineModelSel">
+            <option value="iea34">IEA 3.4MW 陸上参照風車</option>
+            <option value="iea15">IEA 15MW 洋上参照風車</option>
+          </select>
+        </label>
+        <div class="row">
+          <button id="turbineDeleteBtn">🗑 この風車を削除</button>
+        </div>
+        <div class="hint">風車を選ぶと3Dビューでも選択状態になります。機種は1台ずつ変更でき、洋上機と陸上機の混在も可能です(ハブ高さ・ロータ径・パワーカーブが変わります)。</div>
       </fieldset>
 
       <fieldset>

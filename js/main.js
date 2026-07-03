@@ -103,7 +103,35 @@ function doRecompute(p) {
   updateKpi();
   updateCompass();
   updateSelectionPanel();
+  refreshTurbineList();
   if (p.aep !== false) scheduleAep();
+}
+
+// ---------------- 風車リスト (ファーム構成タブ) ----------------
+function refreshTurbineList() {
+  const sel = $('turbineListSel');
+  const prev = sel.value;
+  sel.innerHTML = '';
+  App.state.turbines.forEach((t, i) => {
+    const opt = document.createElement('option');
+    opt.value = i;
+    const ts = App.farmResult && App.farmResult.turbines.find(x => x.idx === i);
+    opt.textContent = `T${i + 1} — ${(t.model.ratedKw / 1000).toFixed(1)}MW` +
+      (ts ? ` (現在 ${(ts.powerKw / 1000).toFixed(2)}MW)` : '');
+    sel.appendChild(opt);
+  });
+  // 3D側の選択と同期、なければ前回値を維持
+  if (App.selected && App.selected.kind === 'turbine') sel.value = App.selected.index;
+  else if (prev !== '' && prev < App.state.turbines.length) sel.value = prev;
+  const t = App.state.turbines[parseInt(sel.value)];
+  if (t) $('turbineModelSel').value = t.model.key;
+}
+
+function applyModelToTurbine(index, modelKey) {
+  const t = App.state.turbines[index];
+  if (!t || !TURBINE_MODELS[modelKey] || t.model.key === modelKey) return;
+  t.model = TURBINE_MODELS[modelKey];
+  scheduleRecompute({ farm: true, sweep: true });
 }
 
 function updateKpi() {
@@ -169,12 +197,14 @@ function updateSelectionPanel() {
   const isT = sel.kind === 'turbine';
   $('objTitle').textContent = isT ? `風車 T${sel.index + 1}` : `山 #${sel.index + 1}`;
   $('hillParams').style.display = isT ? 'none' : 'block';
+  $('turbineParams').style.display = isT ? 'block' : 'none';
 
   if (isT) {
     const t = App.state.turbines[sel.index];
     if (!t) { App.selected = null; panel.style.display = 'none'; return; }
     $('objX').value = t.x.toFixed(1);
     $('objZ').value = t.z.toFixed(1);
+    $('objModelSel').value = t.model.key;
     const ts = App.farmResult && App.farmResult.turbines.find(x => x.idx === sel.index);
     $('pickInfo').textContent = ts ?
       `T${sel.index + 1} ${ts.model.name}
@@ -219,6 +249,7 @@ const sceneCallbacks = {
   onSelect(kind, index) {
     App.selected = kind ? { kind, index } : null;
     updateSelectionPanel();
+    refreshTurbineList();
   },
   onDrag(kind, index, x, z) {
     if (kind === 'turbine' && App.state.turbines[index]) {
@@ -312,6 +343,32 @@ function initUI() {
   $('colorModeSel').addEventListener('change', e => Scene3D.setColorMode(e.target.value));
   $('showWakeChk').addEventListener('change', e => Scene3D.setShowWake(e.target.checked));
   $('showParticlesChk').addEventListener('change', e => Scene3D.setShowParticles(e.target.checked));
+  $('showContoursChk').addEventListener('change', e => Scene3D.setShowContours(e.target.checked));
+
+  // 風車リスト (ファーム構成タブ)
+  $('turbineListSel').addEventListener('change', () => {
+    const i = parseInt($('turbineListSel').value);
+    if (isNaN(i) || !App.state.turbines[i]) return;
+    App.selected = { kind: 'turbine', index: i };
+    $('turbineModelSel').value = App.state.turbines[i].model.key;
+    updateSelectionPanel();
+  });
+  $('turbineModelSel').addEventListener('change', () => {
+    const i = parseInt($('turbineListSel').value);
+    if (!isNaN(i)) applyModelToTurbine(i, $('turbineModelSel').value);
+  });
+  $('turbineDeleteBtn').addEventListener('click', () => {
+    const i = parseInt($('turbineListSel').value);
+    if (isNaN(i) || !App.state.turbines[i]) return;
+    App.state.turbines.splice(i, 1);
+    App.selected = null;
+    scheduleRecompute({ farm: true, sweep: true });
+  });
+  $('objModelSel').addEventListener('change', () => {
+    if (App.selected && App.selected.kind === 'turbine') {
+      applyModelToTurbine(App.selected.index, $('objModelSel').value);
+    }
+  });
 
   // 風況スライダー
   $('windSpeedRange').addEventListener('input', () => scheduleRecompute({ sweep: true }));
@@ -418,7 +475,8 @@ function loadProjectData(data) {
   const m = currentModel();
   App.state = {
     mode,
-    turbines: (data.turbines || []).map(t => ({ x: t.x, z: t.z, model: m })),
+    turbines: (data.turbines || []).map(t =>
+      ({ x: t.x, z: t.z, model: TURBINE_MODELS[t.model] || m })),
     hills: (data.hills || []).map(h => ({ x: h.x, z: h.z, height: h.height, sigma: h.sigma }))
   };
   if (data.env) {

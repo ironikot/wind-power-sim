@@ -51,7 +51,7 @@ function saveProject(state, env, weibull) {
   const data = {
     app: 'jc_wind_sim', version: 1,
     mode: state.mode,
-    turbines: state.turbines.map(t => ({ x: +t.x.toFixed(2), z: +t.z.toFixed(2) })),
+    turbines: state.turbines.map(t => ({ x: +t.x.toFixed(2), z: +t.z.toFixed(2), model: t.model.key })),
     hills: state.hills.map(h => ({ x: +h.x.toFixed(1), z: +h.z.toFixed(1),
       height: h.height, sigma: h.sigma })),
     env: { uHubRef: env.uHubRef, dirDeg: env.dirDeg, z0: env.z0,

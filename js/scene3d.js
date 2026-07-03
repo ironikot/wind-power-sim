@@ -11,8 +11,9 @@ const PCS_COLORS = ['#e6194b','#3cb44b','#4363d8','#f58231','#911eb4',
 
 const Scene3D = {
   renderer: null, scene: null, camera: null, controls: null,
-  groundMesh: null, seaGeoBase: null,
+  groundMesh: null, seaGeoBase: null, contourGroup: null,
   turbineGroups: [], wakeMeshes: [], labelSprites: [], hillMarkers: [],
+  showContours: true,
   particles: null, particleData: null,
   domain: 8000,
   state: null, farmResult: null, env: null,
@@ -59,6 +60,7 @@ const Scene3D = {
     el.addEventListener('pointerup', () => this.onPointerUp());
     window.addEventListener('resize', () => {
       const w2 = container.clientWidth, h2 = container.clientHeight;
+      if (w2 < 2 || h2 < 2) return; // パネル折りたたみ等でサイズ0の時は無視
       this.camera.aspect = w2 / h2;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w2, h2);
@@ -131,6 +133,82 @@ const Scene3D = {
         this.hillMarkers.push(g);
       }
     }
+
+    this.buildContours(state);
+  },
+
+  // ============ 等高線 (マーチングスクエア法, 100m間隔・500m毎に主曲線) ============
+  buildContours(state) {
+    if (this.contourGroup) {
+      this.scene.remove(this.contourGroup);
+      this.contourGroup.children.forEach(c => c.geometry.dispose());
+      this.contourGroup = null;
+    }
+    if (state.mode !== 'onshore' || !state.hills.length) return;
+
+    const N = 150, D = this.domain, h = D / N, x0 = -D / 2;
+    // 高さグリッドを事前計算
+    const grid = new Float32Array((N + 1) * (N + 1));
+    let maxH = 0;
+    for (let j = 0; j <= N; j++) {
+      for (let i = 0; i <= N; i++) {
+        const v = terrainHeight(state.hills, x0 + i * h, x0 + j * h);
+        grid[j * (N + 1) + i] = v;
+        if (v > maxH) maxH = v;
+      }
+    }
+
+    const minorPts = [], majorPts = [];
+    const interval = 100;
+    // エッジ上の交点を線形補間 (エッジ番号: 0=下, 1=右, 2=上, 3=左)
+    const edgePoint = (edge, i, j, L, v00, v10, v11, v01) => {
+      let t, x, z;
+      switch (edge) {
+        case 0: t = (L - v00) / (v10 - v00); x = x0 + (i + t) * h; z = x0 + j * h; break;
+        case 1: t = (L - v10) / (v11 - v10); x = x0 + (i + 1) * h; z = x0 + (j + t) * h; break;
+        case 2: t = (L - v01) / (v11 - v01); x = x0 + (i + t) * h; z = x0 + (j + 1) * h; break;
+        default: t = (L - v00) / (v01 - v00); x = x0 + i * h; z = x0 + (j + t) * h; break;
+      }
+      return [x, L + 4, z]; // 地形とのZファイト回避で+4m
+    };
+    // ケース0..7のエッジ対 (8以上は補集合で同じ線)
+    const TABLE = [null, [[3, 0]], [[0, 1]], [[3, 1]], [[1, 2]], [[3, 0], [1, 2]], [[0, 2]], [[3, 2]]];
+
+    for (let L = interval; L < maxH; L += interval) {
+      const out = (L % 500 === 0) ? majorPts : minorPts;
+      for (let j = 0; j < N; j++) {
+        for (let i = 0; i < N; i++) {
+          const v00 = grid[j * (N + 1) + i],       v10 = grid[j * (N + 1) + i + 1];
+          const v01 = grid[(j + 1) * (N + 1) + i], v11 = grid[(j + 1) * (N + 1) + i + 1];
+          let idx = (v00 > L ? 1 : 0) | (v10 > L ? 2 : 0) | (v11 > L ? 4 : 0) | (v01 > L ? 8 : 0);
+          if (idx === 0 || idx === 15) continue;
+          if (idx > 7) idx = 15 - idx;
+          for (const [e1, e2] of TABLE[idx]) {
+            out.push(...edgePoint(e1, i, j, L, v00, v10, v11, v01));
+            out.push(...edgePoint(e2, i, j, L, v00, v10, v11, v01));
+          }
+        }
+      }
+    }
+
+    this.contourGroup = new THREE.Group();
+    const mkLines = (pts, color, opacity) => {
+      if (!pts.length) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pts), 3));
+      const lines = new THREE.LineSegments(geo,
+        new THREE.LineBasicMaterial({ color, transparent: true, opacity }));
+      this.contourGroup.add(lines);
+    };
+    mkLines(minorPts, 0x4a3520, 0.45);  // 計曲線 100m毎
+    mkLines(majorPts, 0x1a0f05, 0.85);  // 主曲線 500m毎
+    this.contourGroup.visible = this.showContours;
+    this.scene.add(this.contourGroup);
+  },
+
+  setShowContours(v) {
+    this.showContours = v;
+    if (this.contourGroup) this.contourGroup.visible = v;
   },
 
   // 地面の頂点色: 通常(標高/海) or 風速ヒートマップ
@@ -242,6 +320,13 @@ const Scene3D = {
       holder.rotation.z = b * 2 * Math.PI / 3;
       rotor.add(holder);
     }
+
+    // クリック当たり判定用の透明円柱 (タワーが細くて選択しづらい対策)
+    const proxy = new THREE.Mesh(
+      new THREE.CylinderGeometry(Math.max(25, R * 0.3), Math.max(25, R * 0.3), hub + R, 8),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+    proxy.position.y = (hub + R) / 2;
+    g.add(proxy);
     return g;
   },
 
@@ -418,6 +503,9 @@ const Scene3D = {
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    // 描画停止中(非表示タブ等)でも正しい行列で判定できるよう強制更新
+    this.camera.updateMatrixWorld();
+    this.scene.updateMatrixWorld();
     this.raycaster.setFromCamera(this.pointer, this.camera);
   },
 

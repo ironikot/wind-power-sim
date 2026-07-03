@@ -99,16 +99,30 @@ const ChartsUI = {
     this.dirChart.update();
   },
 
-  updateCurve(farmResult, model, rho) {
-    const curve = [];
-    for (let v = 0; v <= 27; v += 0.25) {
-      curve.push({ x: v, y: turbinePower(model, v, rho) / 1000 });
+  updateCurve(farmResult, fallbackModel, rho) {
+    // ファーム内の機種を列挙 (混在対応) — 機種ごとに1本のカーブ
+    const models = [];
+    for (const s of farmResult.turbines) {
+      if (!models.includes(s.model)) models.push(s.model);
     }
-    this.curveChart.data.datasets[0].data = curve;
-    this.curveChart.data.datasets[1].data =
-      farmResult.turbines.map(s => ({ x: s.uEff, y: s.powerKw / 1000 }));
-    this.curveChart.data.datasets[1].pointBackgroundColor =
-      farmResult.turbines.map(s => PCS_COLORS[s.idx % PCS_COLORS.length]);
+    if (!models.length) models.push(fallbackModel);
+
+    const lineColors = ['#888', '#b8a04a'];
+    const curveSets = models.map((m, mi) => {
+      const curve = [];
+      for (let v = 0; v <= 27; v += 0.25) {
+        curve.push({ x: v, y: turbinePower(m, v, rho) / 1000 });
+      }
+      return { label: m.name.replace(' 参照風車', ''), data: curve,
+        borderColor: lineColors[mi % lineColors.length], pointRadius: 0, tension: 0.15 };
+    });
+
+    this.curveChart.data.datasets = [
+      ...curveSets,
+      { label: '各タービン動作点', type: 'scatter', pointRadius: 5,
+        data: farmResult.turbines.map(s => ({ x: s.uEff, y: s.powerKw / 1000 })),
+        pointBackgroundColor: farmResult.turbines.map(s => PCS_COLORS[s.idx % PCS_COLORS.length]) }
+    ];
     this.curveChart.update();
   }
 };
