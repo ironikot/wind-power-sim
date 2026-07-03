@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>風力発電所シミュレーター</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header>
+  <h1>💨 風力発電所シミュレーター <span class="sub" id="modeBadge">洋上ウィンドファーム</span></h1>
+  <div class="header-btns">
+    <button id="exportCsvBtn" title="現在の状態と風向スイープをCSV出力 (UTF-8 BOM付き)">📄 CSV出力</button>
+    <button id="saveProjectBtn" title="レイアウトと設定をJSONで保存">💾 保存</button>
+    <label class="file-btn">📂 読込<input type="file" id="loadProjectFile" accept=".json"></label>
+  </div>
+</header>
+
+<main>
+  <!-- ===== 3Dビュー ===== -->
+  <section id="viewWrap">
+    <div id="viewport"></div>
+    <div id="viewToolbar">
+      <button id="modeOrbitBtn" title="ドラッグで視点操作">🎥 カメラ</button>
+      <button id="modeAddTurbineBtn" title="地面/海面をクリックして風車を配置">💨 風車</button>
+      <button id="modeAddHillBtn" title="地面をクリックして山を配置 (陸上のみ)" style="display:none">⛰ 山</button>
+      <button id="modeSelectBtn" title="風車・山の選択 / ドラッグ移動">👆 選択</button>
+      <select id="colorModeSel" title="地面の色分け">
+        <option value="normal">表示: 通常</option>
+        <option value="heat">表示: 風速ヒートマップ</option>
+      </select>
+      <label class="chk small"><input type="checkbox" id="showWakeChk" checked> ウェイク</label>
+      <label class="chk small"><input type="checkbox" id="showParticlesChk" checked> 風の粒子</label>
+    </div>
+
+    <!-- 選択オブジェクトパネル -->
+    <div id="objPanel" style="display:none">
+      <div class="tp-title" id="objTitle">選択中</div>
+      <div class="obs-coords">
+        <label>X (東+) <input type="number" id="objX" step="10"> m</label>
+        <label>Z (南+) <input type="number" id="objZ" step="10"> m</label>
+      </div>
+      <div id="hillParams">
+        <label>高さ <input type="range" id="hillHeightRange" min="50" max="800" step="10" value="250"><span id="hillHeightVal">250 m</span></label>
+        <label>広がりσ <input type="range" id="hillSigmaRange" min="150" max="1500" step="25" value="450"><span id="hillSigmaVal">450 m</span></label>
+      </div>
+      <div class="tp-btns">
+        <button id="objDeleteBtn">🗑 削除</button>
+      </div>
+    </div>
+
+    <!-- 現在値パネル -->
+    <div id="nowPanel">
+      <div><span class="np-label">合計出力</span><b id="nowTotal">-</b> MW</div>
+      <div><span class="np-label">風況</span><span id="nowWind">-</span></div>
+      <div><span class="np-label">風車数</span><span id="nowCount">-</span></div>
+    </div>
+
+    <!-- 風向コンパス -->
+    <div id="compass">
+      <div class="compass-face">
+        <span class="cd n">N</span><span class="cd e">E</span><span class="cd s">S</span><span class="cd w">W</span>
+        <div id="compassArrow">➤</div>
+      </div>
+      <div class="compass-label" id="windDirVal">-</div>
+      <div class="compass-label" id="windSpeedVal">-</div>
+    </div>
+  </section>
+
+  <!-- ===== 右パネル ===== -->
+  <aside id="sidePanel">
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="tabControl">操作</button>
+      <button class="tab-btn" data-tab="tabFarm">ファーム構成</button>
+      <button class="tab-btn" data-tab="tabWeibull">風況・年間発電量</button>
+    </div>
+
+    <!-- 操作タブ -->
+    <div class="tab-page active" id="tabControl">
+      <fieldset>
+        <legend>サイト</legend>
+        <label class="lr">設置形態
+          <select id="siteModeSel">
+            <option value="offshore">洋上 (着床式ウィンドファーム)</option>
+            <option value="onshore">陸上 (山岳ウィンドファーム)</option>
+          </select>
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>風況</legend>
+        <label class="lr">風速 (ハブ高さ・基準) <input type="range" id="windSpeedRange" min="0" max="30" step="0.5" value="10"></label>
+        <label class="lr">風向 (吹いて来る方角) <input type="range" id="windDirRange" min="0" max="359" step="1" value="270"></label>
+        <div class="row">
+          <button id="playBtn">▶ 風向回転</button>
+          <label>気温℃ <input type="number" id="tempInput" value="15" step="1" style="width:60px"></label>
+        </div>
+        <div class="hint">風速は「地形・ウェイクの影響がない場所でのハブ高さ風速」。風向を回すとウェイクの重なりが変わり、合計出力が変化します(下の風向スイープ参照)。</div>
+      </fieldset>
+
+      <fieldset>
+        <legend>現在のKPI</legend>
+        <table class="kpi">
+          <tr><td>ファーム合計出力</td><td><b id="kpiTotal">-</b> MW</td></tr>
+          <tr><td>単機平均出力</td><td><b id="kpiAvg">-</b> MW</td></tr>
+          <tr><td>ウェイク損失</td><td><b id="kpiWakeLoss">-</b> %</td></tr>
+          <tr><td>地形効果 (増速/遮蔽)</td><td><b id="kpiTerrain">-</b> %</td></tr>
+          <tr><td>設備利用率 (瞬時)</td><td><b id="kpiCf">-</b> %</td></tr>
+        </table>
+      </fieldset>
+
+      <fieldset>
+        <legend>選択情報</legend>
+        <pre id="pickInfo" class="pick-info">「👆選択」モードで風車や山をクリックすると詳細を表示します。ドラッグで移動できます。</pre>
+      </fieldset>
+    </div>
+
+    <!-- ファーム構成タブ -->
+    <div class="tab-page" id="tabFarm">
+      <fieldset>
+        <legend>風車機種</legend>
+        <pre id="modelInfo" class="pick-info"></pre>
+      </fieldset>
+
+      <fieldset>
+        <legend>レイアウト</legend>
+        <div class="grid2">
+          <label>行数(東西) <input type="number" id="gridRowsInput" value="3" min="1" max="8"></label>
+          <label>列数(南北) <input type="number" id="gridColsInput" value="4" min="1" max="8"></label>
+          <label>行間隔 [D] <input type="number" id="gridDxInput" value="8" min="2" step="0.5"></label>
+          <label>列間隔 [D] <input type="number" id="gridDzInput" value="6" min="2" step="0.5"></label>
+        </div>
+        <div class="row">
+          <button id="relayoutBtn">▦ グリッド配置</button>
+          <button id="presetBtn">↺ プリセットに戻す</button>
+        </div>
+        <div class="hint">間隔はロータ径Dの倍数。一般的な洋上ファームは風下方向7〜8D・横方向5〜6D。風車の追加は3Dビューの「💨風車」、移動は「👆選択」でドラッグ。</div>
+      </fieldset>
+
+      <fieldset>
+        <legend>ウェイク・粗度パラメータ</legend>
+        <label class="lr">ウェイク減衰係数 k <input type="range" id="wakeKRange" min="0.02" max="0.12" step="0.005" value="0.04"><span id="wakeKVal">0.04</span></label>
+        <label class="lr">粗度長 z0
+          <select id="z0Sel">
+            <option value="0.0002">海面 (0.0002 m)</option>
+            <option value="0.03">草地 (0.03 m)</option>
+            <option value="0.1">低木・農地 (0.1 m)</option>
+            <option value="0.4">森林・山岳 (0.4 m)</option>
+          </select>
+        </label>
+        <div class="hint">Jensenモデルの推奨値: 洋上 k=0.04〜0.05、陸上 k=0.075 (WAsP)。kが小さいほどウェイクが遠くまで残ります。粗度長は鉛直風速プロファイル(対数則)と乱流強度に効きます。</div>
+      </fieldset>
+    </div>
+
+    <!-- 風況・AEPタブ -->
+    <div class="tab-page" id="tabWeibull">
+      <fieldset>
+        <legend>ワイブル分布 (年間風況)</legend>
+        <label class="lr">年平均風速 <input type="range" id="meanWindRange" min="4" max="12" step="0.25" value="8.5"><span id="meanWindVal">8.5 m/s</span></label>
+        <label class="lr">形状係数 k <input type="range" id="weibullKRange" min="1.4" max="3.0" step="0.05" value="2.2"><span id="weibullKVal">2.2</span></label>
+        <div class="hint">日本近海の洋上は年平均7〜9 m/s・k≒2前後 (NEDO洋上風況マップ NeoWINS)。陸上山岳は尾根で6〜8 m/s、kは1.5〜2.0程度と地点差が大きい。</div>
+      </fieldset>
+      <fieldset>
+        <legend>年間発電量 (AEP) 簡易評価</legend>
+        <div id="aepResult">-</div>
+      </fieldset>
+    </div>
+  </aside>
+
+  <!-- ===== チャート ===== -->
+  <section id="chartArea">
+    <div class="chart-box">
+      <div class="chart-title">タービン別出力 <span class="legend-note">(薄色 = ウェイク・地形なしの理論値)</span></div>
+      <div class="chart-canvas"><canvas id="barChart"></canvas></div>
+    </div>
+    <div class="chart-box">
+      <div class="chart-title">風向スイープ (現在の風速で全方位)</div>
+      <div class="chart-canvas"><canvas id="dirChart"></canvas></div>
+    </div>
+    <div class="chart-box">
+      <div class="chart-title">パワーカーブと動作点</div>
+      <div class="chart-canvas"><canvas id="curveChart"></canvas></div>
+    </div>
+  </section>
+</main>
+
+<script src="lib/three.min.js"></script>
+<script src="lib/OrbitControls.js"></script>
+<script src="lib/chart.umd.js"></script>
+<script src="js/turbines.js"></script>
+<script src="js/wind.js"></script>
+<script src="js/scene3d.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/exporter.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

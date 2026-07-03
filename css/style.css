@@ -1,0 +1,269 @@
+/* ============================================================
+   style.css — 風力発電所シミュレーター
+   ダークテーマ / グリッドレイアウト (jc_pv_sim と共通の見た目)
+   ============================================================ */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg: #11151d;
+  --panel: #1a212e;
+  --panel2: #212b3c;
+  --border: #2e3a50;
+  --text: #cfd8e3;
+  --muted: #8694a8;
+  --accent: #3fa7ff;
+  --warn: #ffb13f;
+}
+
+html, body { height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+header h1 { font-size: 16px; font-weight: 600; }
+header .sub { font-size: 11px; color: var(--muted); font-weight: 400; margin-left: 10px; }
+.header-btns { display: flex; gap: 8px; }
+
+button, .file-btn {
+  background: var(--panel2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+button:hover, .file-btn:hover { background: #2a3850; border-color: var(--accent); }
+button.active { background: var(--accent); color: #06121f; border-color: var(--accent); }
+button.small, .file-btn.small { padding: 3px 8px; font-size: 11px; }
+.file-btn { display: inline-block; }
+.file-btn input[type="file"] { display: none; }
+
+main {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 1fr 340px;
+  grid-template-rows: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 6px;
+  padding: 6px;
+  min-height: 0;
+}
+
+/* ---- 3Dビュー ---- */
+#viewWrap {
+  position: relative;
+  grid-column: 1;
+  grid-row: 1;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  min-height: 0;
+}
+#viewport { width: 100%; height: 100%; }
+#viewport canvas { display: block; }
+
+#viewToolbar {
+  position: absolute;
+  top: 8px; left: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(17, 21, 29, 0.75);
+  padding: 6px;
+  border-radius: 8px;
+  backdrop-filter: blur(4px);
+}
+#viewToolbar button { white-space: nowrap; }
+#viewToolbar select {
+  background: var(--panel2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 6px; font-size: 12px; padding: 4px;
+}
+#viewToolbar .chk { font-size: 11px; white-space: nowrap; }
+
+#objPanel {
+  position: absolute;
+  top: 54px; left: 8px;
+  width: 250px;
+  background: rgba(17, 21, 29, 0.88);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  backdrop-filter: blur(4px);
+}
+#objPanel .tp-title { font-weight: 600; margin-bottom: 6px; color: var(--warn); }
+#objPanel label { display: block; margin: 6px 0; font-size: 12px; }
+#objPanel input[type="range"] { width: 110px; vertical-align: middle; }
+#objPanel .tp-btns { display: flex; gap: 6px; margin-top: 8px; }
+#objPanel span { color: var(--warn); margin-left: 6px; }
+.obs-coords { display: flex; gap: 8px; margin-bottom: 4px; }
+.obs-coords label { display: flex !important; align-items: center; gap: 4px; font-size: 11px !important; }
+.obs-coords input[type="number"] { width: 68px; }
+
+#nowPanel {
+  position: absolute;
+  right: 8px; top: 8px;
+  background: rgba(17, 21, 29, 0.8);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  backdrop-filter: blur(4px);
+  min-width: 220px;
+}
+#nowPanel div { display: flex; justify-content: space-between; gap: 10px; line-height: 1.7; }
+#nowPanel b { color: var(--accent); font-size: 13px; }
+.np-label { color: var(--muted); }
+
+/* ---- 風向コンパス ---- */
+#compass {
+  position: absolute;
+  right: 8px; bottom: 8px;
+  background: rgba(17, 21, 29, 0.8);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  text-align: center;
+  backdrop-filter: blur(4px);
+}
+.compass-face {
+  position: relative;
+  width: 74px; height: 74px;
+  margin: 0 auto 4px;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+}
+.compass-face .cd {
+  position: absolute;
+  font-size: 10px;
+  color: var(--muted);
+}
+.cd.n { top: 1px; left: 50%; transform: translateX(-50%); color: #ff7b6b; font-weight: 700; }
+.cd.s { bottom: 1px; left: 50%; transform: translateX(-50%); }
+.cd.e { right: 3px; top: 50%; transform: translateY(-50%); }
+.cd.w { left: 3px; top: 50%; transform: translateY(-50%); }
+#compassArrow {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  color: var(--accent);
+  /* ➤は右向き(=東)。北向き基準に補正 */
+  transform-origin: center;
+}
+#compassArrow { rotate: 0deg; }
+.compass-label { font-size: 10.5px; color: var(--text); line-height: 1.5; }
+
+/* ---- サイドパネル ---- */
+#sidePanel {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+.tab-btn {
+  flex: 1;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding: 8px 4px;
+  color: var(--muted);
+}
+.tab-btn.active { color: var(--accent); border-bottom: 2px solid var(--accent); background: transparent; }
+.tab-page { display: none; overflow-y: auto; padding: 8px; flex: 1 1 auto; min-height: 0; }
+.tab-page.active { display: block; }
+
+fieldset {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+}
+legend { padding: 0 6px; color: var(--accent); font-size: 12px; }
+
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+
+label.lr { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
+label.lr input[type="range"] { flex: 1 1 auto; min-width: 60px; }
+label.lr span { min-width: 46px; text-align: right; color: var(--warn); }
+label.chk { display: flex; align-items: center; gap: 4px; }
+
+input[type="number"], select {
+  background: var(--panel2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 4px 6px;
+  font-size: 12px;
+  width: 100%;
+}
+.row input[type="number"] { width: 64px; }
+.row label { display: flex; align-items: center; font-size: 11px; color: var(--muted); gap: 4px; }
+
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+.grid2 label { display: flex; flex-direction: column; font-size: 11px; color: var(--muted); gap: 2px; }
+
+.hint { font-size: 10.5px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
+.warn { color: var(--warn); }
+
+table.kpi { width: 100%; border-collapse: collapse; }
+table.kpi td { padding: 3px 4px; border-bottom: 1px dashed var(--border); font-size: 12px; }
+table.kpi td:last-child { text-align: right; }
+table.kpi b { color: var(--accent); font-size: 13px; }
+
+.pick-info {
+  font-family: inherit;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+/* ---- チャート ---- */
+#chartArea {
+  grid-column: 1;
+  grid-row: 2;
+  display: grid;
+  grid-template-columns: 1fr 1.1fr 1fr;
+  gap: 6px;
+  min-height: 0;
+}
+.chart-box {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.chart-title { font-size: 12px; color: var(--muted); margin-bottom: 2px; flex: 0 0 auto; }
+.legend-note { font-size: 10.5px; color: #8fa8c8; }
+.chart-canvas { position: relative; flex: 1 1 auto; min-height: 0; }
+.chart-canvas canvas { position: absolute; inset: 0; }
