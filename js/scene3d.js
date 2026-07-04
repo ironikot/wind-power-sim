@@ -86,19 +86,23 @@ const Scene3D = {
     this.hillMarkers.forEach(m => this.scene.remove(m));
     this.hillMarkers = [];
 
-    this.domain = state.mode === 'offshore' ? 9000 : 6000;
+    const terrain = stateTerrain(state);
+    this.domain = state.mode === 'offshore' ? 9000
+      : (terrain.kind === 'grid' ? terrain.size : 6000);
     const seg = 140;
     const geo = new THREE.PlaneGeometry(this.domain, this.domain, seg, seg);
     geo.rotateX(-Math.PI / 2); // XZ平面へ (回転後 z = -元のy)
 
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
-    const hills = state.mode === 'onshore' ? state.hills : [];
+    let maxH = 1;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i);
-      const hgt = state.mode === 'onshore' ? terrainHeight(hills, x, z) : 0;
+      const hgt = terrainHeight(terrain, x, z);
       pos.setY(i, hgt);
+      if (hgt > maxH) maxH = hgt;
     }
+    this.terrainMaxH = maxH;
     geo.computeVertexNormals();
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     this.paintGround(geo, state);
@@ -112,8 +116,8 @@ const Scene3D = {
       this.seaGeoBase = pos.array.slice();
     }
 
-    // 山の選択マーカー (山頂の旗)
-    if (state.mode === 'onshore') {
+    // 山の選択マーカー (山頂の旗) — 手動地形のみ
+    if (state.mode === 'onshore' && terrain.kind === 'hills') {
       for (let i = 0; i < state.hills.length; i++) {
         const hill = state.hills[i];
         const g = new THREE.Group();
@@ -137,14 +141,16 @@ const Scene3D = {
     this.buildContours(state);
   },
 
-  // ============ 等高線 (マーチングスクエア法, 100m間隔・500m毎に主曲線) ============
+  // ============ 等高線 (マーチングスクエア法, 間隔は最高標高に応じて自動) ============
   buildContours(state) {
     if (this.contourGroup) {
       this.scene.remove(this.contourGroup);
       this.contourGroup.children.forEach(c => c.geometry.dispose());
       this.contourGroup = null;
     }
-    if (state.mode !== 'onshore' || !state.hills.length) return;
+    const terrain = stateTerrain(state);
+    if (state.mode !== 'onshore' || terrain.kind === 'flat') return;
+    if (terrain.kind === 'hills' && !terrain.hills.length) return;
 
     const N = 150, D = this.domain, h = D / N, x0 = -D / 2;
     // 高さグリッドを事前計算
@@ -152,14 +158,17 @@ const Scene3D = {
     let maxH = 0;
     for (let j = 0; j <= N; j++) {
       for (let i = 0; i <= N; i++) {
-        const v = terrainHeight(state.hills, x0 + i * h, x0 + j * h);
+        const v = terrainHeight(terrain, x0 + i * h, x0 + j * h);
         grid[j * (N + 1) + i] = v;
         if (v > maxH) maxH = v;
       }
     }
+    if (maxH < 20) return;
 
     const minorPts = [], majorPts = [];
-    const interval = 100;
+    // 標高差に応じて 25/50/100m 間隔、主曲線は5本毎
+    const interval = maxH > 1200 ? 100 : (maxH > 400 ? 50 : 25);
+    const majorEvery = interval * 5;
     // エッジ上の交点を線形補間 (エッジ番号: 0=下, 1=右, 2=上, 3=左)
     const edgePoint = (edge, i, j, L, v00, v10, v11, v01) => {
       let t, x, z;
@@ -175,7 +184,7 @@ const Scene3D = {
     const TABLE = [null, [[3, 0]], [[0, 1]], [[3, 1]], [[1, 2]], [[3, 0], [1, 2]], [[0, 2]], [[3, 2]]];
 
     for (let L = interval; L < maxH; L += interval) {
-      const out = (L % 500 === 0) ? majorPts : minorPts;
+      const out = (L % majorEvery === 0) ? majorPts : minorPts;
       for (let j = 0; j < N; j++) {
         for (let i = 0; i < N; i++) {
           const v00 = grid[j * (N + 1) + i],       v10 = grid[j * (N + 1) + i + 1];
@@ -219,8 +228,7 @@ const Scene3D = {
     const tmp = new THREE.Color();
     const hubH = (state.turbines[0] ? state.turbines[0].model.hubHeight
                  : (state.mode === 'offshore' ? 150 : 110));
-    let maxH = 1;
-    if (state.mode === 'onshore') for (const h of state.hills) maxH = Math.max(maxH, h.height);
+    const maxH = Math.max(this.terrainMaxH || 1, 1);
 
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
@@ -251,11 +259,11 @@ const Scene3D = {
     this.labelSprites.forEach(s => this.scene.remove(s));
     this.turbineGroups = []; this.wakeMeshes = []; this.labelSprites = [];
 
-    const hills = state.mode === 'onshore' ? state.hills : [];
+    const terrain = stateTerrain(state);
     state.turbines.forEach((t, i) => {
       const model = t.model;
       const g = this.buildTurbineMesh(model, PCS_COLORS[i % PCS_COLORS.length]);
-      const elev = state.mode === 'onshore' ? terrainHeight(hills, t.x, t.z) : 0;
+      const elev = terrainHeight(terrain, t.x, t.z);
       g.position.set(t.x, elev, t.z);
       g.userData.turbineIndex = i;
       this.scene.add(g);
@@ -449,7 +457,8 @@ const Scene3D = {
       x = -flow.fx * upDist + (-flow.fz) * lat;
       z = -flow.fz * upDist + (flow.fx) * lat;
     }
-    const hMax = this.state && this.state.mode === 'onshore' ? 500 : 320;
+    const hMax = this.state && this.state.mode === 'onshore'
+      ? Math.max(500, (this.terrainMaxH || 0) * 0.5 + 150) : 320;
     return { x, z, h: 25 + Math.random() * hMax };
   },
 
@@ -457,7 +466,7 @@ const Scene3D = {
     if (!this.particles || !this.env || !this.farmResult || !this.particles.visible) return;
     const pos = this.particles.geometry.attributes.position;
     const flow = windFlowVector(this.env.dirDeg);
-    const hills = this.state.mode === 'onshore' ? this.state.hills : [];
+    const terrain = stateTerrain(this.state);
     const U = this.env.uHubRef;
     const speedScale = 14; // 見た目の移動速度倍率
     const D = this.domain;
@@ -470,7 +479,7 @@ const Scene3D = {
       if (Math.abs(p.x) > D * 0.52 || Math.abs(p.z) > D * 0.52) {
         Object.assign(p, this.spawnParticle(false));
       }
-      const gy = this.state.mode === 'onshore' ? terrainHeight(hills, p.x, p.z) : 0;
+      const gy = terrainHeight(terrain, p.x, p.z);
       pos.setXYZ(i, p.x, gy + p.h, p.z);
     }
     pos.needsUpdate = true;
@@ -537,9 +546,9 @@ const Scene3D = {
           return;
         }
       }
-      // 山マーカー or 地面クリックで近傍の山
+      // 山マーカー or 地面クリックで近傍の山 (手動地形のみ)
       const p = this.groundHit();
-      if (p && this.state && this.state.mode === 'onshore') {
+      if (p && this.state && this.state.mode === 'onshore' && !this.state.terrainGrid) {
         let best = -1, bestD = Infinity;
         this.state.hills.forEach((h, i) => {
           const d = Math.hypot(p.x - h.x, p.z - h.z);

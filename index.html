@@ -131,6 +131,24 @@
         <pre id="modelInfo" class="pick-info"></pre>
       </fieldset>
 
+      <fieldset id="realTerrainFs" style="display:none">
+        <legend>実地形の読込 (国土地理院DEM)</legend>
+        <label class="lr">座標 <input type="text" id="geoLatLon" placeholder="34.706, 136.331 (緯度, 経度)"></label>
+        <label class="lr">範囲
+          <select id="geoSize">
+            <option value="4000">4 km四方</option>
+            <option value="6000" selected>6 km四方</option>
+            <option value="8000">8 km四方</option>
+            <option value="12000">12 km四方</option>
+          </select>
+        </label>
+        <div class="row">
+          <button id="geoLoadBtn">🌏 実地形を読込</button>
+          <button id="geoClearBtn">↺ 手動地形に戻す</button>
+        </div>
+        <div class="hint" id="geoStatus">Googleマップで地点を右クリック→表示される座標をコピーして貼り付け。国土地理院 標高タイル(DEM10B・約10mメッシュ)を直接取得します(日本国外はAWS Terrain Tilesに自動フォールバック)。例: 青山高原WF 34.706, 136.331 / 郡山布引高原WF 37.230, 140.222</div>
+      </fieldset>
+
       <fieldset>
         <legend>風車リスト (選択・機種変更・削除)</legend>
         <label class="lr">風車 <select id="turbineListSel"></select></label>
@@ -213,6 +231,7 @@
 <script src="lib/chart.umd.js"></script>
 <script src="js/turbines.js"></script>
 <script src="js/wind.js"></script>
+<script src="js/geodata.js"></script>
 <script src="js/scene3d.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/exporter.js"></script>

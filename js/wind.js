@@ -47,21 +47,90 @@ function airDensity(elevM, tempC) {
 }
 
 // ---------------------------------------------------------------------
-// 地形 (ガウス型の山の集合)
-// hill = { x, z, height H [m], sigma σ [m] }  h(r) = H·exp(-r²/2σ²)
+// 地形オブジェクト
+//  { kind: 'flat' }                                     … 洋上 (平坦)
+//  { kind: 'hills', hills: [{x,z,height,sigma}] }       … 手動のガウス山
+//  { kind: 'grid', n, size, data: Float32Array,         … 実地形 (DEMグリッド)
+//    baseElev, maxH, meta: {lat, lon, sizeM, src} }
+// グリッドの data は基準標高 baseElev を引いた相対値 [m]。
 // ---------------------------------------------------------------------
 
-function terrainHeight(hills, x, z) {
+const FLAT_TERRAIN = { kind: 'flat', baseElev: 0 };
+
+function hillsTerrain(hills) {
+  return { kind: 'hills', hills: hills || [], baseElev: 0 };
+}
+
+// アプリ状態 → 地形オブジェクト (main/scene3d共通ヘルパ)
+function stateTerrain(state) {
+  if (state.mode !== 'onshore') return FLAT_TERRAIN;
+  return state.terrainGrid || hillsTerrain(state.hills);
+}
+
+// グリッドの双一次補間 (範囲外は端の値)
+function gridHeightAt(t, x, z) {
+  const n = t.n, half = t.size / 2;
+  let gx = (x + half) / t.size * (n - 1);
+  let gz = (z + half) / t.size * (n - 1);
+  gx = Math.min(n - 1.001, Math.max(0, gx));
+  gz = Math.min(n - 1.001, Math.max(0, gz));
+  const i = Math.floor(gx), j = Math.floor(gz);
+  const fx = gx - i, fz = gz - j;
+  const d = t.data;
+  return d[j * n + i] * (1 - fx) * (1 - fz) + d[j * n + i + 1] * fx * (1 - fz)
+       + d[(j + 1) * n + i] * (1 - fx) * fz + d[(j + 1) * n + i + 1] * fx * fz;
+}
+
+// 地形の標高 [m] (基準標高からの相対値)
+function terrainHeight(terrain, x, z) {
+  if (!terrain || terrain.kind === 'flat') return 0;
+  if (terrain.kind === 'grid') return gridHeightAt(terrain, x, z);
   let h = 0;
-  for (const hill of hills) {
+  for (const hill of terrain.hills) {
     const dx = x - hill.x, dz = z - hill.z;
     h += hill.height * Math.exp(-(dx * dx + dz * dz) / (2 * hill.sigma * hill.sigma));
   }
   return h;
 }
 
-// Taylor & Lee (1984) ガイドラインによる丘陵の増速/遮蔽係数
+// 地形による増速/遮蔽係数のディスパッチ
 // 戻り値: { factor: 風速倍率, addTI: 付加乱流強度 }
+function terrainSpeedup(terrain, x, z, za, flow) {
+  if (!terrain || terrain.kind === 'flat') return { factor: 1, addTI: 0 };
+  if (terrain.kind === 'grid') return gridSpeedup(terrain, x, z, za, flow);
+  return hillSpeedupFactor(terrain.hills, x, z, za, flow);
+}
+
+// ---- 実地形 (DEMグリッド) 用の増速/遮蔽モデル ----
+// 山頂増速: 風上勾配Φの線形化 ΔS=2Φ (EN 1991-1-4 の地形係数・
+//   Taylor & Lee ガイドラインと同系)。Φ>0.3 は剥離とみなし頭打ち。
+// 風上遮蔽: 風上により高い地形がある場合、遮蔽角に比例した欠損が
+//   回復長 ~15Δh で減衰 (丘後流の実測レンジ 10〜20H に基づく)。
+function gridSpeedup(terrain, x, z, za, flow) {
+  const up = d => gridHeightAt(terrain, x - flow.fx * d, z - flow.fz * d);
+  const h0 = gridHeightAt(terrain, x, z);
+
+  // 風上勾配 (2スケール平均で数値ノイズを均す)
+  const phi1 = (h0 - up(400)) / 400;
+  const phi2 = (h0 - up(800)) / 800;
+  const phi = Math.max(0, (phi1 + phi2) / 2);
+  const dS = 2 * Math.min(0.3, phi);
+  let factor = 1 + dS * Math.exp(-3 * za / 600);
+
+  // 風上遮蔽 (複数距離をスキャンし最大の欠損を採用)
+  let deficit = 0;
+  for (const d of [300, 600, 1200, 2400, 4800]) {
+    const dh = up(d) - (h0 + za * 0.7); // ロータ高さぶんは遮蔽されにくい
+    if (dh > 20) {
+      const def = Math.min(0.6, 1.6 * dh / d) * Math.exp(-d / (15 * dh));
+      if (def > deficit) deficit = def;
+    }
+  }
+  factor *= (1 - deficit);
+  return { factor: Math.min(2.5, Math.max(0.05, factor)), addTI: deficit * 0.4 };
+}
+
+// ---- 手動地形 (ガウス山) 用: Taylor & Lee (1984) ガイドライン ----
 // (x,z): 水平位置, za: 局所地面からの高さ, flow: 流れ単位ベクトル
 function hillSpeedupFactor(hills, x, z, za, flow) {
   let factor = 1.0;
@@ -150,18 +219,19 @@ function circleOverlapArea(R, r, d) {
 
 function computeFarm(turbines, env) {
   const flow = windFlowVector(env.dirDeg);
-  const hills = env.mode === 'onshore' ? (env.hills || []) : [];
+  const terrain = env.terrain ||
+    (env.mode === 'onshore' ? hillsTerrain(env.hills) : FLAT_TERRAIN);
 
   // 各風車の周囲状態 (地形増速まで、ウェイクなし)
   const st = turbines.map((t, i) => {
     const model = t.model;
-    const elev = terrainHeight(hills, t.x, t.z);
-    const hubY = elev + model.hubHeight; // 絶対ハブ高さ
+    const elev = terrainHeight(terrain, t.x, t.z);
+    const hubY = elev + model.hubHeight; // ドメイン内の絶対ハブ高さ
     // 対数則: 基準ハブ高さ→この機種のハブ高さ (地面からの高さで評価)
     const prof = logProfileFactor(model.hubHeight, env.refHub, env.z0);
-    const hs = hillSpeedupFactor(hills, t.x, t.z, model.hubHeight, flow);
+    const hs = terrainSpeedup(terrain, t.x, t.z, model.hubHeight, flow);
     const uAmb = env.uHubRef * prof * hs.factor;
-    const rho = airDensity(hubY, env.tempC);
+    const rho = airDensity((terrain.baseElev || 0) + hubY, env.tempC);
     const ti = ambientTI(model.hubHeight, env.z0) + hs.addTI;
     return {
       idx: i, t, model, elev, hubY,
@@ -221,8 +291,9 @@ function computeFarm(turbines, env) {
 // 地形増速 × ウェイク欠損。farmResult は computeFarm の戻り値。
 function windFactorAt(x, z, za, env, farmResult) {
   const flow = windFlowVector(env.dirDeg);
-  const hills = env.mode === 'onshore' ? (env.hills || []) : [];
-  const hs = hillSpeedupFactor(hills, x, z, za, flow);
+  const terrain = env.terrain ||
+    (env.mode === 'onshore' ? hillsTerrain(env.hills) : FLAT_TERRAIN);
+  const hs = terrainSpeedup(terrain, x, z, za, flow);
   let f = hs.factor;
 
   if (farmResult) {

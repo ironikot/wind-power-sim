@@ -4,7 +4,7 @@
 
 // ---------------- 状態 ----------------
 const App = {
-  state: { mode: 'offshore', turbines: [], hills: [] },
+  state: { mode: 'offshore', turbines: [], hills: [], terrainGrid: null },
   savedStates: {},           // モード切替時にレイアウトを保持
   env: null,
   farmResult: null,
@@ -28,7 +28,7 @@ function presetOffshore() {
   for (const x of xs) for (const z of zs) {
     turbines.push({ x, z, model: TURBINE_MODELS.iea15 });
   }
-  return { mode: 'offshore', turbines, hills: [] };
+  return { mode: 'offshore', turbines, hills: [], terrainGrid: null };
 }
 
 function presetOnshore() {
@@ -47,7 +47,7 @@ function presetOnshore() {
     { x: -2000, z: -900, model: m },  // T5 平地 (風上・対照用)
     { x: 1250,  z: 150,  model: m }   // T6 山Bの風下 (遮蔽の実験用)
   ];
-  return { mode: 'onshore', turbines, hills };
+  return { mode: 'onshore', turbines, hills, terrainGrid: null };
 }
 
 // ---------------- env 構築 ----------------
@@ -61,6 +61,7 @@ function buildEnv() {
     wakeK: parseFloat($('wakeKRange').value),
     tempC: parseFloat($('tempInput').value) || 15,
     hills: s.hills,
+    terrain: stateTerrain(s),
     refHub: currentModel().hubHeight
   };
 }
@@ -125,6 +126,47 @@ function refreshTurbineList() {
   else if (prev !== '' && prev < App.state.turbines.length) sel.value = prev;
   const t = App.state.turbines[parseInt(sel.value)];
   if (t) $('turbineModelSel').value = t.model.key;
+}
+
+// ---------------- 実地形読込 (国土地理院DEM) ----------------
+async function loadGeoTerrain() {
+  const m = $('geoLatLon').value.match(/(-?\d{1,2}(?:\.\d+)?)[,\s]+(-?\d{1,3}(?:\.\d+)?)/);
+  if (!m) {
+    $('geoStatus').textContent = '座標を「緯度, 経度」形式で入力してください (例: 34.706, 136.331)';
+    return;
+  }
+  const lat = parseFloat(m[1]), lon = parseFloat(m[2]);
+  if (Math.abs(lat) > 85 || Math.abs(lon) > 180) {
+    $('geoStatus').textContent = '座標が範囲外です';
+    return;
+  }
+  const sizeM = parseInt($('geoSize').value);
+  if (App.state.mode !== 'onshore') {
+    $('siteModeSel').value = 'onshore';
+    switchMode('onshore');
+  }
+  $('geoLoadBtn').disabled = true;
+  $('geoStatus').textContent = '標高タイル取得中...';
+  try {
+    const terrain = await GeoData.loadRealTerrain(lat, lon, sizeM,
+      msg => { $('geoStatus').textContent = msg; });
+    App.state.terrainGrid = terrain;
+    App.selected = null;
+    // 風車を新しいドメイン内へ収める
+    const lim = sizeM / 2 * 0.95;
+    for (const t of App.state.turbines) {
+      t.x = Math.max(-lim, Math.min(lim, t.x));
+      t.z = Math.max(-lim, Math.min(lim, t.z));
+    }
+    $('geoStatus').textContent =
+      `読込完了 (${terrain.meta.src}): 標高 ${Math.round(terrain.baseElev)}〜` +
+      `${Math.round(terrain.baseElev + terrain.maxH)}m / 範囲 ${sizeM / 1000}km四方`;
+    scheduleRecompute({ terrain: true, farm: true, sweep: true });
+  } catch (e) {
+    $('geoStatus').textContent = 'エラー: ' + e.message;
+  } finally {
+    $('geoLoadBtn').disabled = false;
+  }
 }
 
 function applyModelToTurbine(index, modelKey) {
@@ -241,6 +283,10 @@ const sceneCallbacks = {
       App.selected = { kind: 'turbine', index: App.state.turbines.length - 1 };
       scheduleRecompute({ farm: true, sweep: true });
     } else if (mode === 'addHill' && App.state.mode === 'onshore') {
+      if (App.state.terrainGrid) {
+        $('geoStatus').textContent = '実地形モードでは山を追加できません。「手動地形に戻す」を押してください。';
+        return;
+      }
       App.state.hills.push({ x, z, height: 250, sigma: 450 });
       App.selected = { kind: 'hill', index: App.state.hills.length - 1 };
       scheduleRecompute({ terrain: true, farm: true, sweep: true });
@@ -280,6 +326,7 @@ function switchMode(mode) {
   $('weibullKRange').value = mode === 'offshore' ? 2.2 : 1.8;
   $('weibullKVal').textContent = $('weibullKRange').value;
   $('modeAddHillBtn').style.display = mode === 'onshore' ? '' : 'none';
+  $('realTerrainFs').style.display = mode === 'onshore' ? '' : 'none';
   $('modelInfo').textContent = modelInfoText();
   $('modeBadge').textContent = mode === 'offshore' ? '洋上ウィンドファーム' : '陸上(山岳)ウィンドファーム';
   scheduleRecompute({ terrain: true, farm: true, sweep: true });
@@ -368,6 +415,16 @@ function initUI() {
     if (App.selected && App.selected.kind === 'turbine') {
       applyModelToTurbine(App.selected.index, $('objModelSel').value);
     }
+  });
+
+  // 実地形読込
+  $('geoLoadBtn').addEventListener('click', loadGeoTerrain);
+  $('geoClearBtn').addEventListener('click', () => {
+    App.state.terrainGrid = null;
+    if (!App.state.hills.length) App.state.hills = presetOnshore().hills;
+    App.selected = null;
+    $('geoStatus').textContent = '手動地形(ガウス山)に戻しました';
+    scheduleRecompute({ terrain: true, farm: true, sweep: true });
   });
 
   // 風況スライダー
@@ -493,6 +550,14 @@ function loadProjectData(data) {
     $('meanWindVal').textContent = data.weibull.meanV + ' m/s';
   }
   App.selected = null;
+  // 実地形メタがあれば再取得 (グリッドはファイルに含めず座標から復元)
+  if (data.terrain && data.terrain.lat != null) {
+    $('geoLatLon').value = `${data.terrain.lat}, ${data.terrain.lon}`;
+    if ([...$('geoSize').options].some(o => +o.value === data.terrain.sizeM)) {
+      $('geoSize').value = data.terrain.sizeM;
+    }
+    loadGeoTerrain();
+  }
   scheduleRecompute({ terrain: true, farm: true, sweep: true });
 }
 

@@ -28,9 +28,13 @@ function exportCsv(state, env, farmResult, dirSweepData) {
   lines.push(`# 粗度長z0[m],${env.z0}`);
   lines.push(`# ウェイク減衰係数k,${env.wakeK}`);
   lines.push('');
+  const baseElev = (env.terrain && env.terrain.baseElev) || 0;
+  if (env.terrain && env.terrain.kind === 'grid') {
+    lines.push(`# 実地形,${env.terrain.meta.src} 中心(${env.terrain.meta.lat}, ${env.terrain.meta.lon}) ${env.terrain.meta.sizeM / 1000}km四方`);
+  }
   lines.push('タービン,X[m],Z[m],地面標高[m],機種,周囲風速[m/s],実効風速[m/s],ウェイク欠損[%],地形増速係数,出力[kW],ウェイクなし出力[kW]');
   for (const s of farmResult.turbines) {
-    lines.push([`T${s.idx + 1}`, s.t.x.toFixed(1), s.t.z.toFixed(1), s.elev.toFixed(1),
+    lines.push([`T${s.idx + 1}`, s.t.x.toFixed(1), s.t.z.toFixed(1), (s.elev + baseElev).toFixed(1),
       s.model.name, s.uAmb.toFixed(2), s.uEff.toFixed(2), (s.deficit * 100).toFixed(1),
       s.terrainFac.toFixed(3), s.powerKw.toFixed(1), s.powerNoWakeKw.toFixed(1)].join(','));
   }
@@ -54,6 +58,7 @@ function saveProject(state, env, weibull) {
     turbines: state.turbines.map(t => ({ x: +t.x.toFixed(2), z: +t.z.toFixed(2), model: t.model.key })),
     hills: state.hills.map(h => ({ x: +h.x.toFixed(1), z: +h.z.toFixed(1),
       height: h.height, sigma: h.sigma })),
+    terrain: state.terrainGrid ? state.terrainGrid.meta : null,
     env: { uHubRef: env.uHubRef, dirDeg: env.dirDeg, z0: env.z0,
       wakeK: env.wakeK, tempC: env.tempC },
     weibull
