@@ -159,7 +159,8 @@ async function loadGeoTerrain() {
       t.z = Math.max(-lim, Math.min(lim, t.z));
     }
     $('geoStatus').textContent =
-      `読込完了 (${terrain.meta.src}): 標高 ${Math.round(terrain.baseElev)}〜` +
+      `読込完了 (${terrain.meta.src}${terrain.meta.fromCache ? '・キャッシュ利用' : ''}): ` +
+      `標高 ${Math.round(terrain.baseElev)}〜` +
       `${Math.round(terrain.baseElev + terrain.maxH)}m / 範囲 ${sizeM / 1000}km四方`;
     scheduleRecompute({ terrain: true, farm: true, sweep: true });
   } catch (e) {
@@ -327,6 +328,7 @@ function switchMode(mode) {
   $('weibullKVal').textContent = $('weibullKRange').value;
   $('modeAddHillBtn').style.display = mode === 'onshore' ? '' : 'none';
   $('realTerrainFs').style.display = mode === 'onshore' ? '' : 'none';
+  $('obsHeightInput').value = currentModel().hubHeight;
   $('modelInfo').textContent = modelInfoText();
   $('modeBadge').textContent = mode === 'offshore' ? '洋上ウィンドファーム' : '陸上(山岳)ウィンドファーム';
   scheduleRecompute({ terrain: true, farm: true, sweep: true });
@@ -416,6 +418,23 @@ function initUI() {
       applyModelToTurbine(App.selected.index, $('objModelSel').value);
     }
   });
+
+  // 実測比較タブ
+  $('tplBtn').addEventListener('click', () => Actual.downloadTemplate());
+  $('actualCsvFile').addEventListener('change', e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try { Actual.loadText(reader.result); }
+      catch (err) { $('actualStatus').textContent = '読込エラー: ' + err.message; }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  });
+  $('cmpRefreshBtn').addEventListener('click', () => Actual.compare());
+  $('obsHeightInput').addEventListener('change', () => Actual.compare());
+  $('calibBtn').addEventListener('click', () => Actual.calibrate());
 
   // 実地形読込
   $('geoLoadBtn').addEventListener('click', loadGeoTerrain);

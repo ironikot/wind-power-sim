@@ -237,6 +237,9 @@ table.kpi td { padding: 3px 4px; border-bottom: 1px dashed var(--border); font-s
 table.kpi td:last-child { text-align: right; }
 table.kpi b { color: var(--accent); font-size: 13px; }
 
+.mini-chart { position: relative; height: 150px; margin-top: 8px; }
+.mini-chart canvas { position: absolute; inset: 0; }
+
 .pick-info {
   font-family: inherit;
   font-size: 11.5px;

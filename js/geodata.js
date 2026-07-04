@@ -14,6 +14,53 @@
 
 const GeoData = {
 
+  // ---- 取得済みDEMグリッドのローカルキャッシュ (localStorage, LRU 6件) ----
+  _cacheKey(lat, lon, sizeM, zoom) {
+    return `jcws_dem_${lat.toFixed(4)}_${lon.toFixed(4)}_${sizeM}_${zoom}`;
+  },
+
+  _cacheGet(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      const bin = atob(obj.b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const data = new Float32Array(bytes.buffer);
+      // LRU更新
+      obj.at = Date.now();
+      localStorage.setItem(key, JSON.stringify(obj));
+      return { kind: 'grid', n: obj.n, size: obj.size, data,
+        baseElev: obj.baseElev, maxH: obj.maxH, meta: obj.meta };
+    } catch (e) { return null; }
+  },
+
+  _cachePut(key, t) {
+    try {
+      const bytes = new Uint8Array(t.data.buffer);
+      let bin = '';
+      const CH = 8192;
+      for (let i = 0; i < bytes.length; i += CH) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+      }
+      const obj = { n: t.n, size: t.size, baseElev: t.baseElev, maxH: t.maxH,
+        meta: t.meta, at: Date.now(), b64: btoa(bin) };
+      // 古いエントリを間引き (最大6件)
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('jcws_dem_')) keys.push(k);
+      }
+      if (keys.length >= 6) {
+        keys.sort((a, b) => (JSON.parse(localStorage.getItem(a)).at || 0)
+                          - (JSON.parse(localStorage.getItem(b)).at || 0));
+        localStorage.removeItem(keys[0]);
+      }
+      localStorage.setItem(key, JSON.stringify(obj));
+    } catch (e) { /* 容量超過などは無視 (キャッシュなしで続行) */ }
+  },
+
   // 緯度経度 → Webメルカトルのワールドピクセル座標
   _toWorldPx(lat, lon, zoom) {
     const scale = 256 * Math.pow(2, zoom);
@@ -57,6 +104,15 @@ const GeoData = {
   // lat0/lon0: 中心座標, sizeM: 一辺[m], onProgress(msg)
   async loadRealTerrain(lat0, lon0, sizeM, onProgress) {
     const zoom = sizeM <= 6500 ? 14 : 13;
+
+    // キャッシュがあればネット取得せず再利用 (オフラインでも動作)
+    const ck = this._cacheKey(lat0, lon0, sizeM, zoom);
+    const cached = this._cacheGet(ck);
+    if (cached) {
+      cached.meta.fromCache = true;
+      return cached;
+    }
+
     const n = 257; // グリッド解像度 (257×257)
     const mPerDegLat = 111320;
     const mPerDegLon = 111320 * Math.cos(lat0 * Math.PI / 180);
@@ -133,10 +189,12 @@ const GeoData = {
       if (data[k] > maxH) maxH = data[k];
     }
 
-    return {
+    const result = {
       kind: 'grid', n, size: sizeM, data, baseElev, maxH,
       meta: { lat: lat0, lon: lon0, sizeM, zoom,
         src: gsiCount >= awsCount ? '国土地理院DEM10B' : 'AWS Terrain Tiles' }
     };
+    this._cachePut(ck, result);
+    return result;
   }
 };

@@ -81,7 +81,8 @@
     <div class="tabs">
       <button class="tab-btn active" data-tab="tabControl">操作</button>
       <button class="tab-btn" data-tab="tabFarm">ファーム構成</button>
-      <button class="tab-btn" data-tab="tabWeibull">風況・年間発電量</button>
+      <button class="tab-btn" data-tab="tabWeibull">風況・AEP</button>
+      <button class="tab-btn" data-tab="tabActual">実測比較</button>
     </div>
 
     <!-- 操作タブ -->
@@ -207,6 +208,33 @@
         <div id="aepResult">-</div>
       </fieldset>
     </div>
+
+    <!-- 実測比較タブ -->
+    <div class="tab-page" id="tabActual">
+      <fieldset>
+        <legend>実績データCSV</legend>
+        <div class="row">
+          <button id="tplBtn" class="small">📄 テンプレDL</button>
+          <label class="file-btn small">📥 CSVロード<input type="file" id="actualCsvFile" accept=".csv,.txt"></label>
+          <button id="cmpRefreshBtn" class="small" title="レイアウトや風況設定を変えた後に再比較">↻ 再比較</button>
+        </div>
+        <label class="lr">風速の観測高さ <input type="number" id="obsHeightInput" value="110" step="5" min="10" style="width:70px"> m</label>
+        <div class="hint" id="actualStatus">列: TARGET_DATETIME, WNDSPD_NUMBER(m/s), WNDDIR_NUMBER(°・空欄可), ACTUAL_KW(ファーム実績kW・空欄可)。観測高さから対数則でハブ高さへ換算します。SCADAや風況ポールの時系列をそのまま貼れます。</div>
+      </fieldset>
+
+      <fieldset>
+        <legend>実績 vs シミュレーション</legend>
+        <div id="cmpMetrics" class="hint">実績CSVをロードすると、各時刻の風速・風向でファーム出力を計算し実績と比較します。</div>
+        <div class="mini-chart"><canvas id="cmpScatter"></canvas></div>
+        <div class="mini-chart"><canvas id="cmpSeries"></canvas></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>自動校正 (実績フィット)</legend>
+        <div class="row"><button id="calibBtn">⚙ 校正実行</button></div>
+        <div id="calibResult" class="hint">実績にもっとも合う「風速スケールα」(観測点→サイトの移設誤差を吸収)と「損失係数β」(稼働率・電気損失等の運転損失を吸収)を最小二乗フィットします。WAsP/MASCOT等の外部解析結果と併用する場合の重み付けの土台になります。</div>
+      </fieldset>
+    </div>
   </aside>
 
   <!-- ===== チャート ===== -->
@@ -235,6 +263,7 @@
 <script src="js/scene3d.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/exporter.js"></script>
+<script src="js/actual.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>
